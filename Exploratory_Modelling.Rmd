@@ -5,22 +5,6 @@ date: "2026-12-01"
 output: html_document
 ---
 
-Where AI was used:
-
--   Debugging
-
--   Condensing statistical outputs
-
--   Research and finding packages
-
-Where AI was NOT used:
-
--   Coding
-
--   Decision making
-
--   Commentary
-
 ```{r}
 set.seed(1)
 library(tidyverse)
