@@ -1,0 +1,401 @@
+---
+title: "Exploratory_Modelling"
+author: "Conner Spear"
+date: "2026-12-01"
+output: html_document
+---
+
+Where AI was used:
+
+-   Debugging
+
+-   Condensing statistical outputs
+
+-   Research and finding packages
+
+Where AI was NOT used:
+
+-   Coding
+
+-   Decision making
+
+-   Commentary
+
+```{r}
+set.seed(1)
+library(tidyverse)
+library(readxl)
+library(purrr)
+library(MASS)
+library(rsample)
+library(recipes)
+
+# standardises column names
+digs <- read_excel("Data/nts_digs_data.xlsx") %>% janitor::clean_names()
+
+str(digs)
+```
+
+```{r}
+missing <- digs %>% filter(if_any(everything(), is.na))
+
+unique(digs$steel_grade)
+unique(digs$coating)
+unique(digs$zone)
+```
+
+What needs cleaning?
+
+-   Some rows in 2019 have NA for `coating`: set as "Other/Unknown". Convert Polythene into "Other/Unknown", it only appears twice.
+
+-   Some rows in `nominal_diameter` are NA: ignore, this column is redundant. Use `actual_diameter` instead to avoid multicolliniarity.
+
+-   One row in `operating_pressure` is missing: Base of existing pipe specifications e.g. pipes with the same `steel_grade`, and `wall_thickness`.
+
+-   The same row is missing `actual_diameter` : Base of existing pipe specifications e.g. pipes with the same `operating_pressure`, `steel_grade`, and `wall_thickness`.
+
+-   Missing `commission_year`: Base of existing pipe specifications e.g. pipes with the same `operating_pressure`, `steel_grade`, and `wall_thickness`.
+
+-   Missing `zone` or `reference`: ignore, these fields will not be used in my model. Zone has too many unique variables and will be too difficult to map to location.
+
+### Clean entire data set
+
+```{r}
+  digs <- digs %>%
+# Clean the coating column, convert it into a three level factor, and turn steel_grade into a numeric column
+    mutate(
+      
+      coating = factor(
+        case_match(
+        coating,
+        c("Polyethylene", "Polythene")  ~ "Other/Unknown",
+        NA ~ "Other/Unknown",
+        .default = coating
+        ),
+        # Make Coal Tar the reference level as it's the largest group
+        levels = c("Coal Tar", "FBE", "Other/Unknown")
+      ),
+      
+      # Convert steel_grade into numeric
+      steel_grade = parse_number(steel_grade)
+      )
+```
+
+```{r}
+# Split data, I don't want to impute using 2019 data
+digs_pre_2019 <- digs %>% filter(year_of_ili_run < 2019)
+digs_2019 <- digs %>% filter(year_of_ili_run == 2019) %>% 
+  mutate(
+    age = year_of_ili_run - commission_year,
+    hoop_stress = (operating_pressure*actual_diameter)/(2*wall_thickness),
+    design_factor = (hoop_stress*0.1)/(steel_grade*6.89476),
+    log_corrosion_rate = log1p(corrosion_features/segement_length)
+    )
+```
+
+```{r}
+digs_pre_2019_clean <- digs_pre_2019 %>%
+  
+  # Calculate missing operating pressure first as we depend on it for other calculations. Use sections with the same steel grade and wall thickness
+  group_by(steel_grade, wall_thickness) %>%
+  
+  mutate(
+    operating_pressure = ifelse(
+      is.na(operating_pressure),
+      median(operating_pressure, na.rm = TRUE),
+      operating_pressure
+      )
+  ) %>%
+  
+  ungroup() %>%
+
+  # Now that we have filled in the missing operating pressures we can group pipes of similar spec to estimate their commission year and diameter.
+  group_by(steel_grade, wall_thickness, operating_pressure) %>%
+
+  mutate(
+
+    commission_year = ifelse(
+      is.na(commission_year) | commission_year < 1960,
+      median(commission_year, na.rm = TRUE),
+      commission_year
+      ),
+
+    actual_diameter = ifelse(
+      is.na(actual_diameter),
+      median(actual_diameter, na.rm = TRUE),
+      actual_diameter
+    )
+  ) %>%
+  
+  ungroup()
+```
+
+### Feature Engineering
+
+```{r}
+digs_pre_2019_features <- digs_pre_2019_clean %>%
+  mutate(
+    # Calculate age, we can drop year of ili and comission year from the model. Eliminating collinearity
+    age = year_of_ili_run-commission_year,
+    
+    # Calculate design factor, this will combine four strongly correlated variables into a single metric
+    hoop_stress = (operating_pressure*actual_diameter)/(2*wall_thickness),
+    
+    design_factor = (hoop_stress*0.1)/(steel_grade*6.89476),
+    
+    # Normalise corrosion features by segement length to reduce the heavy skew we saw in exploratory analysis
+    log_corrosion_rate = log1p(corrosion_features/segement_length)
+    
+  )
+```
+
+```{r}
+print("Number of coating variables named Other/Unknown")
+nrow(digs_pre_2019_features %>% filter(coating == "Other/Unknown"))
+
+# There are only two instances of "Other/Unknown". We can't train our model meaningfully on this
+
+digs_pre_2019_final <- digs_pre_2019_features %>%
+  filter(coating != "Other/Unknown")
+
+print("Final row count")
+nrow(digs_pre_2019_final)
+```
+
+We only have 127 rows left after cleaning the data. We should not split the data into separate test/train tables. I will implement a grouped cross-validation method.
+
+### Initial Model Selection
+
+-   Poisson: test for over-dispersion, used for dependent variables that are rates/counts
+
+-   Negative Binomial: Can handle over-dispersion
+
+-   Zero-inflated Negative Binomial: I want to see if the data is truly zero-inflated
+
+```{r}
+# Poisson Model
+poisson <- glm(
+  data = digs_pre_2019_final,
+  digs_per_run ~ 
+  design_factor +
+  log_corrosion_rate +
+  coating +
+  offset(log(segement_length)),
+  family = poisson(link = "log")
+)
+
+summary(poisson)
+```
+
+```{r}
+351.91/123
+```
+
+Significant over-dispersion, poisson is inadequate for this data. Use negative binomial, it can handle over dispersion very well.
+
+```{r}
+negative_binomial <- glm.nb(
+  data = digs_pre_2019_final,
+  digs_per_run ~ 
+  design_factor +
+  log_corrosion_rate +
+  coating +
+  offset(log(segement_length))
+)
+
+summary(negative_binomial)
+```
+
+```{r}
+132/123
+```
+
+Significant reduction in over-dispersion, AIC drops to 455.88. This suggests negative binomial is superior to poisson. I am still concerned with the volume of zeros found in my exploratory analysis and have doubts the model can correctly account for them. I need to explore what variables are correlated with digs = 0. I am initially going to assume that log_corrosion_rate can explain the zeros.
+
+```{r}
+
+# fit two zero inflated negative binomials to tst our hypothesis
+
+zi_negative_binomial_corrosion <- pscl::zeroinfl(
+  data = digs_pre_2019_final,
+  digs_per_run ~ 
+    design_factor + 
+    log_corrosion_rate + 
+    coating + 
+    offset(log(segement_length)) |
+    # log_corrosion_rate predicts zeros
+    log_corrosion_rate,
+  dist = "negbin"
+)
+
+zi_negative_binomial_full <- pscl::zeroinfl(
+  data = digs_pre_2019_final,
+  digs_per_run ~ 
+    design_factor + 
+    log_corrosion_rate + 
+    coating + 
+    offset(log(segement_length)) |
+    # Everything predicts zeros
+    log_corrosion_rate +
+    coating+
+    design_factor,
+  dist = "negbin"
+)
+```
+
+```{r}
+# Compare all models
+AIC(
+  negative_binomial,
+  zi_negative_binomial_corrosion,
+  zi_negative_binomial_full
+)
+```
+
+```{r}
+print("==== Corrosion Predicts Zeros ====")
+summary(zi_negative_binomial_corrosion)
+print("==== Everything Predicts Zeros ====")
+summary(zi_negative_binomial_full)
+```
+
+My hypothesis was incorrect. Negative binomial clearly accounts for zeros naturally. It has the lowest AIC and both zero-inflated models have significant variables. Lets compare our negative binomial model to a hurdle model
+
+```{r}
+hurdle_negative_binomial <- pscl::hurdle(
+  data = digs_pre_2019_final,
+  digs_per_run ~ 
+  design_factor +
+  log_corrosion_rate +
+  coating +
+  offset(log(segement_length)) |
+  design_factor +
+    log_corrosion_rate +
+    coating +
+    offset(log(segement_length)),
+  dist = "negbin"
+)
+
+summary(hurdle_negative_binomial)
+```
+
+```{r}
+AIC(
+  negative_binomial,
+  hurdle_negative_binomial
+)
+```
+
+A hurdle negative binomial model shows no significant improvement (it's slightly worse) over the simpler negative binomial model. Since we only have 127 rows, trying to fit a more complex GAM or tree-based model would be a waste of time. Let's now focus on validating our model.
+
+### Model Validation
+
+Let's create folds and group by reference. I am doing this as there is multiple references that are identical for different ili runs. By grouping the folds we eliminate leaking shared pipeline characteristics.
+
+```{r}
+# We have a single NA in reference, assign "na_rownumber" so it doesn't throw us an error and treats it as an independent reference.
+digs_pre_2019_final <- digs_pre_2019_final %>%
+  mutate(
+    ref_group = ifelse(
+      is.na(reference),
+      paste0("na_", row_number()),
+      as.character(reference)
+    )
+  )
+```
+
+I am choosing to split by 5 as that gives us 25 rows to test against, leaving us with a 100 rows to train each fold. I am repeating this 10 times as the data has a few extreme outliers, one section need 33 digs... doing 50 runs should avoid us from accidentally over-training on that outlier.
+
+```{r}
+folds <- group_vfold_cv(
+  data = digs_pre_2019_final,
+  group = ref_group,
+  v = 5,
+  repeats = 10
+)
+```
+
+```{r}
+# Use purr to map each iteration of our metrics from our grouped fold cross-validation
+metrics <- map_dfr(
+  
+  folds$splits,
+  
+  function(x) {
+    
+    train <- analysis(x)
+    test <- analysis(x)
+    
+    model <- glm.nb(
+      data = train,
+      digs_per_run ~
+        design_factor +
+        log_corrosion_rate +
+        coating + 
+        offset(log(segement_length))
+    )
+    
+    predicted <- as.numeric(predict(model, newdata = test, type = "response"))
+    actuals <- test$digs_per_run
+    
+    # put metrics into a data frame
+    tibble(
+      actuals = actuals,
+      predicted = predicted,
+      rmse = sqrt(mean((actuals-predicted)^2)),
+      mae = mean(abs(actuals-predicted)),
+      calibration = sum(predicted)/sum(actuals)
+    )
+  }
+)
+```
+
+```{r}
+# Take average of all metrics
+summarise(
+  metrics,
+  mean_rmse = mean(rmse),
+  mean_mae = mean(mae),
+  calibration = mean(calibration)
+)
+```
+
+### Results
+
+I am pretty happy with the results of the model. The model is moderately strong at predicting digs, for any prediction we make we land with in +/- 1 dig of the actual answer 50% of the time and +/- 2 digs 70% of the time.
+
+The stand out figure is the calibration score of 1.005, we have no systematic bias on unseen pipelines. This means this model is exceptionally strong for budget forecasting. If this model predicts 200 digs next ili year, we can rely on that figure for budgeting, crew scheduling, and contractor capacity.
+
+### Extract the model
+
+```{r}
+saveRDS(negative_binomial, file = "negative_binomial_digs.rds")
+```
+
+When building my production model, I realised that I cannot push the current method I am using to impute NAs to production. I need to use the recipes package to learn to impute values based on the entire dataset and apply it to any new data. I used AI to assist as I am unfamiliar with this package.
+
+```{r}
+# Define mutual imputations across the 4 main pipe features
+pipe_recipe <- recipe(~ ., data = digs) %>%
+  step_impute_bag(
+    wall_thickness, actual_diameter, operating_pressure, steel_grade,
+    impute_with = imp_vars(
+      wall_thickness,
+      actual_diameter,
+      operating_pressure,
+      steel_grade
+      ),
+    trees = 50,
+    seed_val = 42
+  )
+```
+
+Save as object to be used in our production stack
+
+```{r}
+#
+prepped_pipe_recipe <- prep(pipe_recipe, training = digs)
+saveRDS(prepped_pipe_recipe, "pipe_imputer.rds")
+```
+
+This is an over site on my part. This actually means my model will perform worse as I now have to account of the error of the impute. If I had more time I would analyse and see how having to impute NAs has a cascading effect on the model.

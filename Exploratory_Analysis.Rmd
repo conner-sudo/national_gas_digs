@@ -1,0 +1,211 @@
+---
+title: 'Exploratory Analysis: Digs'
+author: "Conner Spear"
+date: "2026-12-01"
+output: html_document
+---
+
+```{r}
+library(tidyverse)
+library(readxl)
+
+digs <- read_excel("Data/nts_digs_data.xlsx")
+
+str(digs)
+```
+
+```{r}
+digs <- janitor::clean_names(digs)
+
+print("Check Steel Grade")
+unique(digs$steel_grade)
+
+print("Check Coating")
+unique(digs$coating)
+
+# We have two unique entries for Polyethylene and an NA
+```
+
+```{r}
+digs <- digs %>%
+  mutate(
+    coating = case_match(
+      coating,
+      c("Polyethylene", "Polythene") ~ "Polythene",
+      .default = coating
+    ),
+    age = year_of_ili_run - commission_year
+  )
+```
+
+```{r}
+digs_pre_2019 <- digs %>%
+  filter(year_of_ili_run < 2019)
+
+nrow(digs_pre_2019)
+```
+
+```{r}
+# since 'digs_per_run' is our dependent variable, lets compare each independent variable to it
+ggplot(digs_pre_2019) +
+  theme_bw() +
+  geom_point(
+    aes(segement_length,
+        digs_per_run
+        ),
+    shape = 1
+  ) +
+  geom_smooth(
+    aes(segement_length,
+        digs_per_run
+    )
+  )
+  
+```
+
+There is a noticeable correlation between `segment_length` and `digs_per_run`. This should be accounted for in the model, we know that longer sections of pipe are going to experience more issues...
+
+```{r}
+ggplot(digs_pre_2019) +
+  theme_bw() +
+  geom_point(
+    aes(
+      operating_pressure,
+      digs_per_run
+    ),
+    shape = 1
+  )
+```
+
+```{r}
+ggplot(digs_pre_2019) +
+  theme_bw() +
+  geom_point(
+    aes(actual_diameter,
+        digs_per_run
+        ),
+    shape = 1
+  ) +
+  geom_smooth(
+    aes(actual_diameter,
+        digs_per_run
+        )
+  )
+```
+
+```{r}
+ggplot(digs_pre_2019) +
+  theme_bw() +
+  geom_boxplot(
+    aes(steel_grade,
+        digs_per_run
+        ),
+    shape = 1
+  )
+```
+
+We simply don't have enough data on certain types of `steel_grade` to analyse the effect on the number of `digs_per_run`. I would remove entries with \< 10% of the total number of rows in the data set. x52 and x60 are stand outs. x52 and x60 have the same average number of digs per run, but x60 has worse outliers.
+
+```{r}
+ggplot(digs_pre_2019) +
+  theme_bw() +
+  geom_boxplot(
+    aes(coating,
+        digs_per_run
+        ),
+    shape = 1
+  )
+```
+
+Again, we cannot in good judgement determine the effects of Polythene on the number `digs_per_run`, from the limited data we have, from my initial observation, coal tar appears to be worse than FBE. This makes sense as coal tar is a legacy coating that is being phased out in favour of FBE.
+
+```{r}
+ggplot(digs_pre_2019) +
+  theme_bw() +
+  geom_point(
+    aes(corrosion_features,
+        digs_per_run
+        ),
+    shape = 1
+  ) +
+  geom_smooth(
+    aes(corrosion_features,
+        digs_per_run
+        )
+  )
+```
+
+There is weak positive correlation between `corrosion_features` and `digs_per_run` . Heavy bottom left skewing. Not enough data with high corrosion features to determine a strong correlation here.
+
+```{r}
+ggplot(digs_pre_2019) +
+  theme_bw() +
+  geom_point(
+    aes(age,
+        digs_per_run
+        ),
+    shape = 1
+  ) +
+  geom_smooth(
+    aes(age,
+        digs_per_run
+        )
+  )
+```
+
+Check the distribution of digs. I suspect it could be zero-inflated
+
+```{r}
+ggplot(digs_pre_2019) +
+  theme_bw() +
+  geom_density(aes(digs_per_run))
+```
+
+As expected, there are a lot of runs where not a single dig is required.
+
+```{r}
+print("Total number of zeros")
+count_zeros <- nrow(digs_pre_2019 %>% filter(digs_per_run == 0))
+count_zeros
+
+print("Percent of total")
+count_zeros/nrow(digs_pre_2019)
+```
+
+Almost half of the data has zero for our dependent variable. We should try a simple poisson or negative binomial model first and compare it to a zero-inflated version.
+
+I am going to also implement an offset on `segment_length` so we calculate the rate of digs.
+
+```{r}
+ggplot(digs, aes(age)) +
+  geom_bar(stat = "count")
+```
+
+There is one section that has an age of 120. The NTS was built in the 1960's. This is wrong. We need to impute the `commission_year` of any row with an `commission_age` \< 1960
+
+```{r}
+ggplot(digs) +
+  theme_bw() +
+  geom_point(aes(segement_length, corrosion_features), shape = 1, col = "red")
+
+ggplot(digs) +
+  theme_bw() +
+geom_point(aes(segement_length, log1p(corrosion_features/segement_length)),
+             shape = 1, col = "blue")
+```
+
+Plotting `corrosion_features` by segment_length and age reveals severe right skew. We will introduce a log transform to `normalise` corrosion_features by `segment_length`
+
+```{r}
+ggplot(digs_pre_2019) +
+  theme_bw() +
+  geom_boxplot(
+    aes(coating,
+        age
+        ),
+    shape = 1
+  )
+
+```
+
+This is important and something I discovered a bit later into my model exploration. Older sections of pipes use Coal Tar as a legacy coating. We don't really need to incorporate age into our model as the coating is directly related to the age of the pipe. Hence, I will not include age in the model.
