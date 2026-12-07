@@ -6,9 +6,13 @@ output: html_document
 ---
 
 ```{r}
-library(tidyverse)
-library(readxl)
+options(repos = c(CRAN = "https://cloud.r-project.org"))
+if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
 
+pacman::p_load(tidyverse, readxl)
+```
+
+```{r}
 digs <- read_excel("Data/nts_digs_data.xlsx")
 
 str(digs)

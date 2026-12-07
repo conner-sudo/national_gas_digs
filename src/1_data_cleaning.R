@@ -1,5 +1,3 @@
-library(dplyr)
-
 clean_pipeline_data <- function(file_path = "input/nts_digs_data.xlsx"){
   
   # Ingest the file

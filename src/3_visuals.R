@@ -1,6 +1,3 @@
-library(ggplot2)
-library(dplyr)
-
 create_visuals <- function(scores){
   
   scores$predictions <- scores$predictions %>% 

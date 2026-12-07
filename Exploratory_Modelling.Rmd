@@ -6,13 +6,14 @@ output: html_document
 ---
 
 ```{r}
+options(repos = c(CRAN = "https://cloud.r-project.org"))
+if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
+
+pacman::p_load(tidyverse, readxl, purrr, MASS, rsample, recipes)
+```
+
+```{r}
 set.seed(1)
-library(tidyverse)
-library(readxl)
-library(purrr)
-library(MASS)
-library(rsample)
-library(recipes)
 
 # standardises column names
 digs <- read_excel("Data/nts_digs_data.xlsx") %>% janitor::clean_names()

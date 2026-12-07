@@ -1,6 +1,3 @@
-library(dplyr)
-library(MASS)
-
 run_model <- function(df_clean, model_path = "negative_binomial_digs.rds"){
   
   if (nrow(df_clean) == 0) {stop("No data to score, make sure the data has blank entries for digs you want to predict")}
