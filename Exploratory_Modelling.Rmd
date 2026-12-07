@@ -308,7 +308,7 @@ metrics <- map_dfr(
   function(x) {
     
     train <- analysis(x)
-    test <- analysis(x)
+    test <- assessment(x)
     
     model <- glm.nb(
       data = train,
@@ -348,7 +348,7 @@ summarise(
 
 I am pretty happy with the results of the model. The model is moderately strong at predicting digs, for any prediction we make we land with in +/- 1 dig of the actual answer 50% of the time and +/- 2 digs 70% of the time.
 
-The stand out figure is the calibration score of 1.005, we have no systematic bias on unseen pipelines. This means this model is exceptionally strong for budget forecasting. If this model predicts 200 digs next ili year, we can rely on that figure for budgeting, crew scheduling, and contractor capacity.
+The stand out figure is the calibration score of 1.08, we have no systematic bias on unseen pipelines. This means this model is exceptionally strong for budget forecasting and pipeline integrity, as the model will have conservative 8% over-prediction, this is preferable to under-predicting and gives a natural buffer to contractor capacity and dig budgets rather than leaving teams short handed.
 
 ### Extract the model
 
