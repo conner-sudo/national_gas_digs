@@ -1,0 +1,4 @@
+"","term","incidence_rate_ratio","percent_change","ci_lower","ci_upper","p_value","impact"
+"1","design_factor",6.82739836757506,582.74,0.561971406939112,90.4455076922838,0.141284766546851,"Not statistically significant"
+"2","log_corrosion_rate",2.35927021441768,135.93,1.70957488395196,3.31253100642573,7.82771234205112e-07,"Increases digs"
+"3","coatingFBE",0.353378999751613,-64.66,0.194744837915685,0.634778724576995,0.000416123912103699,"Decreases digs"

@@ -14,7 +14,39 @@ run_model <- function(df_clean, model_path = "negative_binomial_digs.rds"){
   
   theta <- model$theta
   
-  # Generate table of metrics and predictions
+  # Generate table of feature importance, metrics, and predictions
+  feature_impact <- broom::tidy(model, conf.int = TRUE, exponentiate = TRUE) %>%
+    
+    filter(term != "(Intercept)") %>%
+    
+    mutate(
+      
+      percent_change = round((estimate-1)*100, 2),
+      
+      impact = case_when(
+        p.value >= 0.05 ~ "Not statistically significant",
+        estimate > 1 ~ "Increases digs",
+        estimate < 1 ~ "Decreases digs"
+      )
+      
+    ) %>%
+    
+    dplyr::select(
+      term,
+      
+      incidence_rate_ratio = estimate,
+      
+      percent_change,
+      
+      ci_lower = conf.low,
+      
+      ci_upper = conf.high,
+      
+      p_value = p.value,
+      
+      impact
+      
+    )
   
   df_score <- df_clean %>%
     
@@ -54,7 +86,8 @@ run_model <- function(df_clean, model_path = "negative_binomial_digs.rds"){
   return(
     list(
       predictions = df_score,
-      metrics = df_metrics
+      metrics = df_metrics,
+      features = feature_impact
     )
   )
 }
