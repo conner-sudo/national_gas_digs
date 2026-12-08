@@ -384,3 +384,21 @@ saveRDS(prepped_pipe_recipe, "pipe_imputer.rds")
 ```
 
 This is an over site on my part. This actually means my model will perform worse as I now have to account of the error of the impute. If I had more time I would analyse and see how having to impute NAs has a cascading effect on the model.
+
+Finally, I want to test my hypothesis that age is already accounted for by coating
+
+```{r}
+negative_binomial <- glm.nb(
+  data = digs_pre_2019_final,
+  digs_per_run ~ 
+  design_factor +
+  log_corrosion_rate +
+  coating +
+  offset(log(segement_length)) +
+  age
+)
+
+summary(negative_binomial)
+```
+
+With a p-value of 0.08 (not significant) and the AIC staying at 455, I can conclude my hypothesis was correct. Aage is not worth including in the model and risks collinearity.

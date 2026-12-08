@@ -75,7 +75,7 @@ run_model <- function(df_clean, model_path = "negative_binomial_digs.rds"){
     
     max_pred_digs = round(max(df_score$predicted_digs, na.rm = TRUE), 3),
     
-    mean_95_ci_width = round(mean(df_score$ci_upper - df_score$ci_lower, na.rm = TRUE), 3)
+    mean_95_ci_width = round(mean(df_score$ci_upper-df_score$ci_lower, na.rm = TRUE), 3)
     
   )
   

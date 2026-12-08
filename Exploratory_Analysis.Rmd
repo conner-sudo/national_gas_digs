@@ -213,3 +213,28 @@ ggplot(digs_pre_2019) +
 ```
 
 This is important and something I discovered a bit later into my model exploration. Older sections of pipes use Coal Tar as a legacy coating. We don't really need to incorporate age into our model as the coating is directly related to the age of the pipe. Hence, I will not include age in the model.
+
+```{r}
+digs_pre_2019 <- digs_pre_2019 %>%
+  mutate(
+    steel_grade = parse_number(steel_grade),
+    hoop_stress = (operating_pressure*actual_diameter)/(2*wall_thickness),
+    design_factor = (hoop_stress*0.1)/(steel_grade*6.89476)
+  )
+```
+
+```{r}
+ggplot(digs_pre_2019) +
+  theme_bw() +
+  geom_point(
+    aes(design_factor,
+        digs_per_run
+        ),
+    shape = 1
+  ) +
+  geom_smooth(
+    aes(design_factor,
+        digs_per_run
+        )
+  )
+```
